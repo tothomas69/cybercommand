@@ -1,0 +1,10 @@
+.venv
+.models
+models
+speakers
+.env
+**/__pycache__
+.pytest_cache
+tests
+*.md
+!README.md

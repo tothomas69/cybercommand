@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Git post-commit hook: report commits on bee-* branches to Cybernet Command.
+# Install with: cp post-commit "$(git rev-parse --git-common-dir)/hooks/post-commit"
+# (worktrees share the main repo's hooks, so one install covers every bee).
+branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+case "$branch" in
+	bee-*) ;;
+	*) exit 0 ;;
+esac
+notify="$(command -v bee-notify || true)"
+[ -n "$notify" ] || exit 0
+"$notify" committed "${branch#bee-}" "$(git rev-parse --short HEAD)" &
+exit 0

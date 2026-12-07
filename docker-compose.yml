@@ -1,0 +1,22 @@
+# Local development / single-host run. For a server, see deploy/examples/orchestrator/.
+# The port is published on 127.0.0.1 only. To reach it from other devices, put a
+# reverse proxy in front of it (docs/deploy.md) rather than publishing it on the LAN.
+services:
+  cybernet:
+    build: .
+    image: cybernet-command:dev
+    container_name: cybernet
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8800:8800"
+    environment:
+      # The voice service runs on the host (voice/run-local.sh), not in this container.
+      - CYBERNET_VOICE_URL=http://host.docker.internal:8810
+    extra_hosts:
+      # Docker Desktop provides host.docker.internal; this adds it on Linux.
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/data

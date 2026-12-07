@@ -1,0 +1,122 @@
+# Build and publish Cybernet Command images (Gitea Actions).
+#
+#   make release          # tags v<version from pyproject.toml> and pushes the tag
+#
+# A v* tag runs the tests, builds both images and pushes them with the version tag
+# and `latest`. A manual run (workflow_dispatch) runs the tests and builds the images
+# but pushes nothing.
+#
+# Needs a runner with the label ubuntu-latest that can use Docker (see
+# deploy/examples/gitea-runner/). The images are built for linux/amd64.
+#
+# Repo settings > Actions > Variables:
+#   REGISTRY            registry host, e.g. registry.example.com
+#   REGISTRY_OWNER      user or organization that owns the images
+#   RENOVATE_CONTAINER  optional: name of a one-shot Renovate container on the runner's
+#                       Docker host to start after a release. Leave unset to skip.
+# Repo settings > Actions > Secrets:
+#   REGISTRY_USER       account that can push to REGISTRY_OWNER's packages
+#   REGISTRY_TOKEN      that account's token with package: Read and Write
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ${{ vars.REGISTRY }}
+  OWNER: ${{ vars.REGISTRY_OWNER }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run pytest -q
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Version
+        id: v
+        run: |
+          if [ -z "$REGISTRY" ] || [ -z "$OWNER" ]; then
+            echo "::error::set the REGISTRY and REGISTRY_OWNER repository variables"
+            exit 1
+          fi
+          version=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          push=false
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            case "${GITHUB_REF_NAME}" in
+              v*) ;;
+              *) echo "::error::unexpected tag ${GITHUB_REF_NAME}"; exit 1 ;;
+            esac
+            if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+              echo "::error::tag ${GITHUB_REF_NAME} does not match pyproject version ${version}"
+              exit 1
+            fi
+            push=true
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "push=${push}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to the registry
+        if: steps.v.outputs.push == 'true'
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+
+      - name: Orchestrator image
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          PUSH: ${{ steps.v.outputs.push }}
+        run: |
+          img="$REGISTRY/$OWNER/cybernet-command"
+          docker build --platform linux/amd64 -t "$img:$VERSION" -t "$img:latest" .
+          if [ "$PUSH" = true ]; then
+            docker push "$img:$VERSION"
+            docker push "$img:latest"
+          fi
+
+      - name: Voice image
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          PUSH: ${{ steps.v.outputs.push }}
+        run: |
+          img="$REGISTRY/$OWNER/cybernet-voice"
+          docker build --platform linux/amd64 -t "$img:$VERSION" -t "$img:latest" voice
+          if [ "$PUSH" = true ]; then
+            docker push "$img:$VERSION"
+            docker push "$img:latest"
+          fi
+
+      - name: Start Renovate
+        # Optional. Renovate's schedule can be slow to notice a release, so start a
+        # one-shot Renovate container on the runner's Docker host now. This only works
+        # when the job can reach that host's Docker socket. docker start does nothing if
+        # the container is already running, and a failure here never fails the release.
+        if: steps.v.outputs.push == 'true' && vars.RENOVATE_CONTAINER != ''
+        env:
+          RENOVATE_CONTAINER: ${{ vars.RENOVATE_CONTAINER }}
+        run: |
+          if docker start "$RENOVATE_CONTAINER" >/dev/null; then
+            echo "Started $RENOVATE_CONTAINER."
+          else
+            echo "::warning::Couldn't start the $RENOVATE_CONTAINER container."
+          fi
+
+      - name: Log out
+        if: always() && steps.v.outputs.push == 'true'
+        run: docker logout "$REGISTRY"

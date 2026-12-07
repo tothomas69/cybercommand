@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+*.db
+*.db-wal
+*.db-shm
+secret.key
+.env
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+.worktrees/
+archived/
+
+# JetBrains IDE settings (per-machine; tracking them blocks make release)
+.idea/

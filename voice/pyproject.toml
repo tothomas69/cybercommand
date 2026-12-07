@@ -1,0 +1,64 @@
+[project]
+name = "cybernet-voice"
+version = "0.1.0"
+description = "Cybernet Command voice service: Pipecat pipeline (wake word, VAD, faster-whisper, Kokoro) that talks to the orchestrator's Chief."
+readme = "README.md"
+license = "MIT"
+# kokoro-onnx 0.6.x requires <3.14.
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    # Verified on PyPI: 1.15.0 (uploaded 2026-10-29). Extras verified from the
+    # package metadata: webrtc (aiortc), whisper (faster-whisper), kokoro
+    # (kokoro-onnx). Silero VAD ships in the core package (onnxruntime).
+    "pipecat-ai[webrtc,whisper,kokoro]==1.15.0",
+    "openwakeword==0.6.0",
+    # pipecat's SmallWebRTC request handler imports fastapi but the webrtc
+    # extra does not declare it.
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "pydantic-settings>=2.7,<3",
+    "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+# Optional speaker identification (SpeechBrain ECAPA). Pulls in torch.
+speaker = ["speechbrain==1.1.2"]
+# Optional alternative TTS engine.
+piper = ["pipecat-ai[piper]==1.15.0"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "respx>=0.22",
+    "ruff>=0.7",
+]
+
+[project.scripts]
+cybernet-voice = "cybernet_voice.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cybernet_voice"]
+
+[tool.uv]
+# openwakeword declares tflite-runtime on Linux, which has no wheels for
+# Python >= 3.12. We run openWakeWord with its ONNX backend, so drop it.
+override-dependencies = ['tflite-runtime; sys_platform == "never"']
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP", "SIM"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

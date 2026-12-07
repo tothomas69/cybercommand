@@ -1,0 +1,30 @@
+# Gitea Actions runner (act_runner) that can build Docker images.
+#
+# Register it at the user or organization level so every repository there can use it.
+#
+#   GITEA_INSTANCE_URL   your Gitea, e.g. https://gitea.example.com
+#   GITEA_RUNNER_TOKEN   Gitea > Settings > Actions > Runners > Create new runner.
+#                        Used only on the first start; the runner identity then lives
+#                        in RUNNER_DATA_DIR.
+#   RUNNER_DATA_DIR      host folder for the runner's state
+#   TZ                   your time zone
+#
+# SECURITY: mounting /var/run/docker.sock gives every job root on this host. Any
+# workflow the runner accepts can read every container's secrets and files on the
+# host. Register the runner only for repositories you trust, do not let it run
+# workflows from forks or untrusted pull requests, and keep it off hosts that hold
+# data you would not give to those repositories.
+services:
+  gitea-runner:
+    image: gitea/act_runner:0.6.1
+    container_name: gitea-runner
+    restart: unless-stopped
+    environment:
+      - GITEA_INSTANCE_URL=${GITEA_INSTANCE_URL:?set GITEA_INSTANCE_URL}
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${GITEA_RUNNER_TOKEN:-}
+      - GITEA_RUNNER_NAME=shared-runner
+      - GITEA_RUNNER_LABELS=ubuntu-latest:docker://gitea/runner-images:ubuntu-latest
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ${RUNNER_DATA_DIR:?set RUNNER_DATA_DIR}:/data
+      - /var/run/docker.sock:/var/run/docker.sock

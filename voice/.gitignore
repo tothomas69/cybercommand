@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# local model caches
+.models/
+models/
+*.onnx
+*.bin
+*.part
+
+# local config and enrollment audio
+.env
+speakers/

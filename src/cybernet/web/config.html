@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cybernet Console</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;600&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/config.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="login-form" class="login-card">
+    <div class="brand"><svg width="28" height="28" viewBox="0 0 34 34"><polygon points="17,2 30,9.5 30,24.5 17,32 4,24.5 4,9.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="17" cy="17" r="4" fill="currentColor"/></svg><span>CYBERNET</span></div>
+    <h1 id="login-title">Sign in</h1>
+    <p id="login-help" class="muted">Console for the homelab orchestrator.</p>
+    <label class="field"><span>Password</span><input id="login-pw" type="password" autocomplete="current-password" required></label>
+    <label class="field hidden" id="login-code-wrap"><span>Setup code (from the server log)</span><input id="login-code" type="text" autocomplete="off" spellcheck="false"></label>
+    <label class="field hidden" id="login-pw2-wrap"><span>Confirm password</span><input id="login-pw2" type="password" autocomplete="new-password"></label>
+    <button class="btn primary" type="submit" id="login-btn">Sign In</button>
+    <p id="login-err" class="err"></p>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="nav">
+    <div class="brand"><svg width="24" height="24" viewBox="0 0 34 34"><polygon points="17,2 30,9.5 30,24.5 17,32 4,24.5 4,9.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="17" cy="17" r="4" fill="currentColor"/></svg><span id="brand-name">CYBERNET</span><span id="brand-ver" class="brand-ver"></span></div>
+    <nav id="nav"></nav>
+    <div class="nav-foot">
+      <a href="/" target="_blank" class="btn ghost small">Open HUD ↗</a>
+      <button id="logout" class="btn ghost small">Sign Out</button>
+    </div>
+  </aside>
+  <main>
+    <header class="top">
+      <div><h1 id="page-title">Overview</h1><p id="page-sub" class="muted"></p></div>
+      <div class="top-right">
+        <span id="demo-pill" class="pill warn hidden">DEMO MODE</span>
+        <span id="mood-pill" class="pill">—</span>
+        <span id="kill-pill" class="pill bad hidden">STOOD DOWN</span>
+      </div>
+    </header>
+    <div id="page"></div>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<script src="/static/config.js"></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# Cybernet Command voice service: example stack for a host with an NVIDIA GPU.
+#
+# See voice/README.md. You can also add this service to an existing stack on that host.
+# Use a published image tag: it is the cybernet-command version in pyproject.toml,
+# not the version in voice/pyproject.toml.
+#
+#   REGISTRY             registry host and namespace, e.g. registry.example.com/cybernet
+#   CYBERNET_VERSION     a released image tag, e.g. 0.6.0
+#   VOICE_DATA_DIR       host folder for models and speaker samples
+#   ORCHESTRATOR_URL     the orchestrator, e.g. http://<orchestrator-host>:8800
+#   VOICE_SERVICE_TOKEN  the voice token from the console (Integrations > Voice)
+#   TZ                   your time zone
+#
+# Host networking: WebRTC media uses random UDP ports, so there is no ports: mapping.
+# The HTTP API listens on :8810. Allow it only from the orchestrator host.
+services:
+  cybernet-voice:
+    image: ${REGISTRY:?set REGISTRY}/cybernet-voice:${CYBERNET_VERSION:?set CYBERNET_VERSION}
+    container_name: cybernet-voice
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - TZ=${TZ:-UTC}
+      - ORCHESTRATOR_URL=${ORCHESTRATOR_URL:?set ORCHESTRATOR_URL}
+      - VOICE_SERVICE_TOKEN=${VOICE_SERVICE_TOKEN:?set VOICE_SERVICE_TOKEN}
+      - REQUIRE_OFFER_AUTH=true
+      # After training a custom wake word (docs/wake-word-training.md), copy the .onnx
+      # file to ${VOICE_DATA_DIR}/models/wake/ and list it here:
+      # - WAKE_WORD_MODEL=hey_jarvis,/models/wake/hey_friday.onnx
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+    volumes:
+      - ${VOICE_DATA_DIR:?set VOICE_DATA_DIR}/models:/models
+      - ${VOICE_DATA_DIR:?set VOICE_DATA_DIR}/speakers:/data/speakers:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

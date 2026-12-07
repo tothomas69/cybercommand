@@ -1,0 +1,15 @@
+.git
+.github
+.gitea
+.venv
+.worktrees
+data
+tests
+voice
+archived
+hive
+docs
+deploy
+**/__pycache__
+*.db
+.env

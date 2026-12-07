@@ -1,0 +1,121 @@
+# Exporters for a NAS, so Cybernet can show its CPU, memory, storage, network,
+# folder sizes and drive health. Written for TerraMaster TOS, which mounts volumes at
+# /Volume1, /Volume2, ...; adjust the paths for other systems.
+#
+# node-exporter: CPU, memory, storage and network. Read-only access to the host.
+#
+# folder-sizes measures each top-level folder on every volume (/Volume1/Movies,
+# /Volume2/TV Shows, ...) once an hour with du and hands the numbers to node_exporter's
+# textfile collector, so they arrive in the same /metrics scrape as
+#   node_directory_size_bytes{volume="/Volume2",directory="TV Shows"}
+# du only reads directory metadata, read-only, at the lowest CPU priority.
+#
+# smartctl-exporter reads every drive's SMART data (pending/reallocated sectors, I/O
+# error log, CRC errors, SATA link speed, temperature) so Cybernet can warn about a
+# failing drive before the RAID degrades. It gets only the drives listed under
+# devices: and the capabilities smartctl needs, not full privileged mode.
+#
+# Listening address: both exporters listen on 127.0.0.1 by default, so nothing is
+# reachable from the network until you choose to. Set EXPORTER_BIND to the NAS address
+# on the interface Cybernet scrapes from (e.g. EXPORTER_BIND=192.168.1.20), and if you
+# can, allow ports 9100 and 9633 only from the Cybernet host in the NAS firewall.
+# The metrics have no authentication.
+#
+# TOS: Docker Manager (or Portainer) > Compose > paste this, with EXPORTER_BIND set.
+# Then check that http://<nas>:9100/metrics lists node_directory_size_bytes lines after
+# the first scan (a few minutes on large volumes) and node_md_volume_info lines, and
+# that http://<nas>:9633/metrics lists smartctl_device lines, one per drive.
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.12.1
+    container_name: node-exporter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --web.listen-address=${EXPORTER_BIND:-127.0.0.1}:9100
+    volumes:
+      - /:/host:ro,rslave
+      - textfile:/textfile:ro
+
+  smartctl-exporter:
+    image: prometheuscommunity/smartctl-exporter:v0.14.0
+    container_name: smartctl-exporter
+    restart: unless-stopped
+    # smartctl opens the raw disks: it runs as root inside the container, with only the
+    # drives below and the capabilities for SMART pass-through, not privileged mode.
+    user: root
+    cap_add:
+      - SYS_RAWIO       # ATA/SCSI pass-through (SATA and SAS drives)
+      # - SYS_ADMIN     # only for NVMe drives
+    # List every drive to watch (ls /dev/sd? /dev/nvme?n1 on the NAS).
+    devices:
+      - /dev/sda:/dev/sda
+      - /dev/sdb:/dev/sdb
+      # - /dev/sdc:/dev/sdc
+      # - /dev/nvme0n1:/dev/nvme0n1
+    ports:
+      - "${EXPORTER_BIND:-127.0.0.1}:9633:9633"
+    command:
+      # Re-read the drives every 5 minutes (Cybernet's health check interval), not every
+      # minute: fewer SMART queries hitting old drives.
+      - --smartctl.interval=300s
+
+  folder-sizes:
+    image: busybox:1.37.0
+    container_name: folder-sizes
+    restart: unless-stopped
+    environment:
+      - SCAN_EVERY_SECONDS=3600
+    volumes:
+      - /:/host:ro,rslave
+      - textfile:/textfile
+    # $$ is a literal $ for compose. Folders starting with "@" or "." (TOS system
+    # folders, recycle bins) and lost+found are skipped. The file is written then
+    # renamed, so node_exporter never reads half a scan.
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          # Which md array backs each LVM volume (TOS puts LVM between md and /VolumeN),
+          # so Cybernet can name the volume when an array degrades. Fast: runs first.
+          md=/textfile/md_volumes.prom.tmp
+          {
+            echo '# HELP node_md_volume_info md array under a device-mapper (LVM) volume.'
+            echo '# TYPE node_md_volume_info gauge'
+            for s in /host/sys/block/dm-*/slaves/md*; do
+              [ -e "$$s" ] || continue
+              dm=$$(basename "$$(dirname "$$(dirname "$$s")")")
+              dmname=$$(cat "/host/sys/block/$$dm/dm/name" 2>/dev/null)
+              echo "node_md_volume_info{md=\"$$(basename "$$s")\",dm_name=\"$$dmname\"} 1"
+            done
+          } > "$$md" && mv "$$md" /textfile/md_volumes.prom
+          out=/textfile/folders.prom.tmp
+          {
+            echo '# HELP node_directory_size_bytes Disk space used by a top-level folder on a NAS volume.'
+            echo '# TYPE node_directory_size_bytes gauge'
+            for v in /host/Volume*/; do
+              [ -d "$$v" ] || continue
+              vol=/$$(basename "$$v")
+              for d in "$$v"*/; do
+                [ -d "$$d" ] || continue
+                name=$$(basename "$$d")
+                case "$$name" in @*|.*|lost+found) continue ;; esac
+                kb=$$(nice -n 19 du -sk "$$d" 2>/dev/null | cut -f1)
+                [ -n "$$kb" ] || continue
+                label=$$(printf '%s' "$$name" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                echo "node_directory_size_bytes{volume=\"$$vol\",directory=\"$$label\"} $$((kb * 1024))"
+              done
+            done
+            echo '# HELP node_directory_size_scan_timestamp_seconds When folder-sizes last finished a scan.'
+            echo '# TYPE node_directory_size_scan_timestamp_seconds gauge'
+            echo "node_directory_size_scan_timestamp_seconds $$(date +%s)"
+          } > "$$out" && mv "$$out" /textfile/folders.prom
+          sleep "$$SCAN_EVERY_SECONDS"
+        done
+
+volumes:
+  textfile:

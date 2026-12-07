@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# bee-notify EVENT SLICE [SHA] [TASK]
+#
+# Post a hive lifecycle event to Cybernet Command. Silent no-op unless
+# HIVE_STATUS_URL is set; never fails the calling script (2 s timeout).
+#
+#   EVENT  spawned | committed | review | merged | conflict | kept | reaped
+#   SLICE  the bee's slice name (branch bee-<slice>)
+#
+# Env:
+#   HIVE_STATUS_URL    e.g. https://cybercommand.example.com/api/hive/events
+#   HIVE_STATUS_TOKEN  hive token from the Cybernet console (Data sources > Hive)
+set -uo pipefail
+
+[ -n "${HIVE_STATUS_URL:-}" ] || exit 0
+[ $# -ge 2 ] || { echo "usage: bee-notify EVENT SLICE [SHA] [TASK]" >&2; exit 0; }
+
+event="$1" slice="$2" sha="${3:-}" task="${4:-${HIVE_TASK:-}}"
+
+# owner/name from the origin remote, falling back to the folder name
+remote="$(git config --get remote.origin.url 2>/dev/null || true)"
+repo="$(printf '%s' "$remote" | sed -E 's#(\.git)?$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')"
+[ -n "$repo" ] || repo="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+
+json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r'; }
+
+body=$(printf '{"event":"%s","slice":"%s","repo":"%s","branch":"bee-%s","sha":"%s","task":"%s"}' \
+	"$(json_escape "$event")" "$(json_escape "$slice")" "$(json_escape "$repo")" \
+	"$(json_escape "$slice")" "$(json_escape "$sha")" "$(json_escape "$task")")
+
+# The token goes to curl on stdin (--config -), not on the command line, so other
+# users cannot read it from the process list.
+token="${HIVE_STATUS_TOKEN:-}"
+case "$token" in
+	*'"'*|*'\'*|*$'\n'*) echo "bee-notify: HIVE_STATUS_TOKEN has invalid characters" >&2; exit 0 ;;
+esac
+printf 'header = "authorization: Bearer %s"\n' "$token" |
+	curl -fsS --max-time 2 -X POST "$HIVE_STATUS_URL" \
+		--config - \
+		-H "content-type: application/json" \
+		-d "$body" >/dev/null 2>&1 || true
+exit 0

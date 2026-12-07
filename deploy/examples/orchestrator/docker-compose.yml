@@ -1,0 +1,34 @@
+# Cybernet Command orchestrator: example stack for a Docker host.
+#
+# Use it with `docker compose` or as a Portainer stack (docs/deploy.md). Set these
+# variables in a .env file next to this file, or in the Portainer stack environment.
+# Never put secrets in this file.
+#
+#   REGISTRY                 registry host and namespace, e.g. registry.example.com/cybernet
+#   CYBERNET_VERSION         a released image tag, e.g. 0.6.0
+#   DATA_DIR                 host folder for the database and keys, owned by uid 1000
+#   TZ                       your time zone, e.g. Europe/Berlin
+#   CYBERNET_SECRET_KEY      Fernet key for secrets at rest. Back it up with DATA_DIR.
+#   CYBERNET_ADMIN_PASSWORD  optional first-start console password
+#   CYBERNET_BIND            address to publish port 8800 on (default 127.0.0.1)
+#   CYBERNET_FORWARDED_ALLOW_IPS  your reverse proxy's address (default 127.0.0.1)
+#
+# Put a reverse proxy with HTTPS in front of it (WebSockets on, LAN-only access).
+# If the proxy runs on another host, set CYBERNET_BIND to this host's LAN address.
+# If you use Renovate to bump images, write the tag into `image:` instead of using
+# CYBERNET_VERSION, so Renovate can see it.
+services:
+  cybernet:
+    image: ${REGISTRY:?set REGISTRY}/cybernet-command:${CYBERNET_VERSION:?set CYBERNET_VERSION}
+    container_name: cybernet
+    restart: unless-stopped
+    ports:
+      - "${CYBERNET_BIND:-127.0.0.1}:8800:8800"
+    environment:
+      - TZ=${TZ:-UTC}
+      - CYBERNET_SECRET_KEY=${CYBERNET_SECRET_KEY:?set CYBERNET_SECRET_KEY}
+      - CYBERNET_ADMIN_PASSWORD=${CYBERNET_ADMIN_PASSWORD:-}
+      - CYBERNET_FORWARDED_ALLOW_IPS=${CYBERNET_FORWARDED_ALLOW_IPS:-127.0.0.1}
+      - CYBERNET_LOG_LEVEL=info
+    volumes:
+      - ${DATA_DIR:?set DATA_DIR}:/data

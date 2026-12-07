@@ -1,0 +1,37 @@
+# Cybernet Command voice service on a host with an NVIDIA GPU.
+#
+#   cp .env.example .env   # then set ORCHESTRATOR_URL and VOICE_SERVICE_TOKEN
+#   docker compose up -d --build
+#
+# Networking: WebRTC media (aiortc) uses random UDP ports that cannot be
+# pinned to a range, so the container uses host networking. The HTTP API
+# then listens directly on the host's port ${VOICE_PORT:-8810}; a `ports:` mapping
+# would be ignored and is therefore omitted.
+
+services:
+  voice:
+    build:
+      context: .
+      args:
+        INSTALL_EXTRAS: ""  # "speaker" to enable SpeechBrain speaker ID support
+    image: cybernet-voice:latest
+    container_name: cybernet-voice
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - voice-models:/models              # Whisper / Kokoro / SpeechBrain caches
+      - ./speakers:/data/speakers:ro      # enrollment WAVs (only used if SPEAKER_ID_ENABLED=true)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  voice-models:
