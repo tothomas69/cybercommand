@@ -275,12 +275,15 @@ def build(app: App) -> dict[str, Any]:
 		if cfg.prometheus.enabled or app.demo
 		else {}
 	)
+	prom_ok = bool(prom) and bool((src.get("prometheus") or {}).get("ok"))
+	container_list, container_source = container_rows(app, src)
 	gitea = (src.get("gitea") or {}).get("data") or {}
 	kea = (src.get("kea") or {}).get("data") or {}
 	kuma = (src.get("kuma") or {}).get("data") or {}
 
 	watch = app.store.get(WATCH_KEY, {})
-	loads = prom.get("stack_load") or {}
+	# Prometheus first; Portainer's Docker stats stand in while it's off or failing.
+	loads = (prom.get("stack_load") if prom_ok else None) or portainer.get("stack_load") or {}
 	stacks = []
 	for s in portainer.get("stacks", []):
 		if s["stack"] in cfg.portainer.hidden_stacks:
@@ -328,7 +331,8 @@ def build(app: App) -> dict[str, Any]:
 		"alerts": active_alerts(app),
 		"status": status,
 		"bpm": MOODS[mood]["bpm"],
-		"metrics": prom.get("metrics")
+		"metrics": _metrics(prom.get("metrics") if prom_ok else None, src)
+		or prom.get("metrics")
 		or {"cpu": None, "memory": None, "storage": None, "network": None},
 		"services": portainer.get("services") or {"up": 0, "total": 0},
 		"stacks": stacks,
@@ -406,8 +410,12 @@ def build(app: App) -> dict[str, Any]:
 		"prowlarr": _prowlarr_summary((src.get("prowlarr") or {}).get("data"))
 		if cfg.prowlarr.enabled
 		else None,
-		"containers": _containers(prom.get("top_containers") or [], cfg.hud.containers_selected),
+		"containers": _containers(
+			container_list, cfg.hud.containers_selected, portainer.get("stacks") or []
+		),
 		"containers_pinned": bool(cfg.hud.containers_selected),
+		# Which source the container figures came from, for the HUD's freshness label.
+		"containers_source": container_source,
 		"last_exchange": _recent_exchange(app),
 		"hud": {
 			"motion_speed": cfg.hud.motion_speed,
@@ -425,17 +433,78 @@ def build(app: App) -> dict[str, Any]:
 	return snap
 
 
-def _containers(all_rows: list[dict], selected: list[str]) -> list[dict]:
-	"""The right panel's containers: the pinned ones in their chosen order, or the busiest six."""
+def _metrics(prom_metrics: dict | None, src: dict) -> dict | None:
+	"""The four combined arcs: Prometheus when it has figures, else the Proxmox node."""
+	if prom_metrics and any(v is not None for v in prom_metrics.values()):
+		return prom_metrics
+	devices = (src.get("devices") or {}).get("data") or {}
+	for side in ("left", "right"):
+		d = devices.get(side) or {}
+		if d.get("kind") == "proxmox" and d.get("ok"):
+			return {k: d.get(k) for k in ("cpu", "memory", "storage", "network")}
+	return None
+
+
+def container_rows(app: App, src: dict | None = None) -> tuple[list[dict], str | None]:
+	"""Per-container CPU and memory, busiest first, and the source they came from:
+	Prometheus (cAdvisor) while it answers, else Portainer's Docker stats."""
+	src = app.store.sources() if src is None else src
+	prom = src.get("prometheus") or {}
+	if (app.config.prometheus.enabled or app.demo) and prom.get("ok"):
+		rows = (prom.get("data") or {}).get("top_containers") or []
+		if rows:
+			return rows, "prometheus"
+	rows = ((src.get("portainer") or {}).get("data") or {}).get("container_stats") or []
+	return rows, "portainer" if rows else None
+
+
+RUNNING_HEALTH = {"up", "starting", "unhealthy"}
+
+
+def _containers(
+	all_rows: list[dict], selected: list[str], stacks: list[dict] | None = None
+) -> list[dict]:
+	"""The containers screen: the pinned ones in their chosen order, or the busiest six.
+
+	A pinned container with no figures gets a `state` from Portainer (running, stopped or
+	unknown), so missing metrics are never shown as a stopped container."""
 	if not selected:
 		return all_rows[:6]
 	by_key = {f"{c['name']}@{c['host']}": c for c in all_rows}
+	by_name: dict[str, list[dict]] = {}
+	for c in all_rows:
+		by_name.setdefault(c["name"], []).append(c)
+	seen: dict[str, list[tuple[str, str]]] = {}
+	for st in stacks or []:
+		for c in st.get("containers") or []:
+			seen.setdefault(c["name"], []).append((st.get("environment") or "", c.get("health")))
 	out = []
 	for key in selected[:8]:
 		name, _, host = key.partition("@")
+		# Hosts differ by source (Prometheus instance vs Portainer environment), so a
+		# name that appears once matches whatever host it's under.
+		row = by_key.get(key) or (by_name[name][0] if len(by_name.get(name, [])) == 1 else None)
+		if row:
+			out.append(row)
+			continue
+		healths = [h for env, h in seen.get(name, []) if env == host] or [
+			h for _, h in seen.get(name, [])
+		]
+		if not stacks or (healths and healths[0] == "unknown"):
+			state = "unknown"
+		elif healths and healths[0] in RUNNING_HEALTH:
+			state = "running"
+		else:
+			state = "stopped"
 		out.append(
-			by_key.get(key)
-			or {"name": name, "host": host, "cpu": None, "mem_mb": None, "missing": True}
+			{
+				"name": name,
+				"host": host,
+				"cpu": None,
+				"mem_mb": None,
+				"missing": True,
+				"state": state,
+			}
 		)
 	return out
 
@@ -767,9 +836,9 @@ def ticker_lines(snap: dict) -> list[str]:
 			+ "."
 		)
 
-	busiest = snap.get("containers") or []
+	busiest = [c for c in snap.get("containers") or [] if c.get("cpu") is not None]
 	if busiest:
-		c = busiest[0]
+		c = max(busiest, key=lambda c: c["cpu"])
 		mem = c.get("mem_mb")
 		mem_text = (
 			""

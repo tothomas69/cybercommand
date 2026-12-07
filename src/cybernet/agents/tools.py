@@ -605,6 +605,7 @@ class ToolKit:
 			"metrics",
 			"services",
 			"stacks",
+			"containers",
 			"renovate",
 			"leases",
 			"bees",

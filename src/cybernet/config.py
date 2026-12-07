@@ -85,6 +85,9 @@ class PortainerConfig(BaseModel):
 	# exits 0 was stopped (by hand, or by a failed dependency) and counts as stopped:
 	# still in the service total, reported, but never auto-restarted.
 	one_shot_containers: list[str] = Field(default_factory=lambda: ["renovate"])
+	# When Prometheus is off or has no cAdvisor data, read each running container's CPU and
+	# memory from Portainer (Docker stats) for the HUD's containers screen and stack load.
+	container_stats: bool = True
 
 
 class PrometheusConfig(BaseModel):

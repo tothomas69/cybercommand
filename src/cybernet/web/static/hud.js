@@ -113,15 +113,17 @@ function screenEnvironments(s) {
 }
 
 function screenContainers(s) {     // busiest (or pinned) containers, as the right panel showed them
-  var list = s.containers || [], hosts = {}, src = (s.sources || {}).prometheus || {};
+  var list = s.containers || [], hosts = {}, src = (s.sources || {})[s.containers_source || 'prometheus'] || {};
   list.forEach(function (c) { hosts[c.host] = 1; });
   $('left-title').textContent = s.containers_pinned ? 'CONTAINERS' : 'TOP CONTAINERS';
   $('left-meta').textContent = src.fresh === false ? 'STALE' : Object.keys(hosts).length + ' HOSTS';
   var max = Math.max(5, Math.max.apply(null, list.map(function (c) { return c.cpu || 0; })));
   return list.slice(0, 8).map(function (c) {
     if (c.missing || c.cpu == null) {
+      // No figures: say what Portainer knows, so missing metrics never read as a stopped container.
+      var word = c.state === 'running' ? 'RUNNING · NO METRICS' : c.state === 'unknown' ? 'STATE UNKNOWN' : 'NOT RUNNING';
       return '<div class="ctr" style="border-left-color:' + C.idle + ';opacity:.6"><div class="top"><div class="nm">' + esc(c.name) + '</div><div class="host">' + esc((c.host || '').toUpperCase()) + '</div></div>' +
-        '<div class="row2"><span style="color:' + C.idle + '">NOT RUNNING</span></div></div>';
+        '<div class="row2"><span style="color:' + C.idle + '">' + word + '</span></div></div>';
     }
     var col = c.cpu >= 50 ? C.warn : C.accent;
     return '<div class="ctr" style="border-left-color:' + col + '"><div class="top"><div class="nm">' + esc(c.name) + '</div><div class="host">' + esc((c.host || '').toUpperCase()) + '</div></div>' +
@@ -153,7 +155,7 @@ function renderLeft(s) {
   $('left-dots').innerHTML = screens.length > 1 ? screens.map(function (k) { return '<span class="' + (k === name ? 'on' : '') + '" title="' + k + '"></span>'; }).join('') : '';
   $('left-title').textContent = LEFT_TITLE[name];
   body.innerHTML = name === 'environments' ? screenEnvironments(s) : name === 'containers' ? screenContainers(s) : screenAlien(s);
-  var src = (s.sources || {})[name === 'proxmox' ? 'devices' : name === 'containers' ? 'prometheus' : 'portainer'] || {};
+  var src = (s.sources || {})[name === 'proxmox' ? 'devices' : name === 'containers' ? (s.containers_source || 'prometheus') : 'portainer'] || {};
   $('left').style.opacity = src.fresh === false ? 0.55 : 1;     // dim the whole panel when its data is stale
   LEFT.shown = name;
 }

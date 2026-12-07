@@ -72,6 +72,7 @@ const META = {
   portainer: {
     url: ['Portainer URL', 'Base URL, without /api.'], verify_tls: ['Verify TLS', ''], interval_seconds: ['Poll interval (s)', ''],
     environments: ['Environments', 'Portainer environment names to watch, one per line.'], hidden_stacks: ['Hidden stacks', 'Collected but not shown on the HUD.'],
+    container_stats: ['Container CPU and memory', 'While Prometheus is off or has no cAdvisor data, read each running container\u2019s CPU and memory from Portainer for the containers screen and stack load.'],
   },
   prometheus: {
     url: ['Prometheus URL', ''], network_capacity_mbps: ['Network capacity (Mbps)', 'The network arc shows traffic as a share of this.'],
@@ -663,7 +664,7 @@ export HIVE_STATUS_TOKEN=&lt;hive token&gt;
 # then copy hive/bee-notify next to bee-spawn, bee-merge and bee-reap (see hive/README.md)</pre></div></div>`));
   const kinds = [
     ['portainer', 'Portainer', 'Stacks and container health. Use a <b>read-only</b> Portainer user for the read token; only the gateway holds the write token.', 'portainer'],
-    ['prometheus', 'Prometheus', 'The four HUD arcs and optional per-stack load.', 'prometheus'],
+    ['prometheus', 'Prometheus', 'The four HUD arcs, per-container figures and per-stack load. Optional: while it\u2019s off or failing, the arcs come from Proxmox and the container figures from Portainer.', 'prometheus'],
     ['gitea', 'Gitea & Renovate', 'Renovate PRs, CI state and the bump computed from each diff. Tokens need only the <b>repository</b> scope: Read for the read token, Read and Write for the write token. Limit each account to the repos it needs; Gitea tokens can’t be limited per repo.', 'gitea'],
     ['kea', 'KeaNexus', 'Lease counts from the Kea dhcp4 listener on net, and whether you are home: your phone\u2019s lease, plus a ping when a reminder fires or you press Test presence.', 'kea'],
   ];

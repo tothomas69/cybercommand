@@ -36,7 +36,7 @@ from ..integrations.graph import GraphClient
 from ..integrations.icloud import ICloudCalendar
 from ..integrations.links import request_links
 from ..integrations.obsidian import Vault as NoteVault
-from ..snapshot import SnapshotHub, build
+from ..snapshot import SnapshotHub, build, container_rows
 from . import auth
 
 WEB = __import__("pathlib").Path(__file__).resolve().parent.parent / "web"
@@ -1282,8 +1282,16 @@ async def weather_geocode(q: str, s: Services = Depends(admin)) -> dict:
 
 @router.get("/api/containers")
 async def containers(s: Services = Depends(admin)) -> dict:
-	"""Every container cAdvisor reports, for the right-panel picker."""
-	rows = ((s.app.store.source("prometheus") or {}).get("data") or {}).get("top_containers") or []
+	"""Every container with figures (Prometheus, else Portainer), for the containers picker.
+	With no figures at all, Portainer's container list still lets you pick."""
+	rows, _ = container_rows(s.app)
+	if not rows:
+		data = (s.app.store.source("portainer") or {}).get("data") or {}
+		rows = [
+			{"name": c["name"], "host": st.get("environment") or ""}
+			for st in data.get("stacks") or []
+			for c in st.get("containers") or []
+		]
 	known = sorted({f"{c['name']}@{c['host']}" for c in rows})
 	return {
 		"containers": [{"key": k, "name": k.split("@")[0], "host": k.split("@")[1]} for k in known],

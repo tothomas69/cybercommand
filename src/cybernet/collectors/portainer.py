@@ -1,5 +1,6 @@
 """Portainer EE: environments, stacks and container health."""
 
+import asyncio
 import re
 import time
 from typing import Any
@@ -35,6 +36,13 @@ class PortainerClient:
 
 	async def containers(self, endpoint_id: int) -> list[dict]:
 		return await self.get(f"/api/endpoints/{endpoint_id}/docker/containers/json", all=1)
+
+	async def stats(self, endpoint_id: int, container_id: str) -> dict:
+		"""One Docker stats sample. With stream=false Docker also returns the previous
+		sample, so CPU can be worked out from this single call."""
+		return await self.get(
+			f"/api/endpoints/{endpoint_id}/docker/containers/{container_id}/stats", stream="false"
+		)
 
 	async def logs(self, endpoint_id: int, container_id: str, tail: int = 100) -> str:
 		r = await self.http.get(
@@ -88,6 +96,43 @@ def demux_docker_logs(raw: bytes) -> str:
 		out.append(raw[i + 8 : i + 8 + size])
 		i += 8 + size
 	return b"".join(out).decode("utf-8", "replace")
+
+
+def stats_usage(st: dict) -> tuple[float | None, int | None]:
+	"""CPU and memory from a Docker stats sample, on the same scale as cAdvisor through
+	Prometheus: CPU as a percentage of one core, memory as the working set in MB."""
+	cpu, pre = st.get("cpu_stats") or {}, st.get("precpu_stats") or {}
+	used = (cpu.get("cpu_usage") or {}).get("total_usage")
+	pre_used = (pre.get("cpu_usage") or {}).get("total_usage")
+	system, pre_system = cpu.get("system_cpu_usage"), pre.get("system_cpu_usage")
+	cores = (
+		cpu.get("online_cpus") or len((cpu.get("cpu_usage") or {}).get("percpu_usage") or []) or 1
+	)
+	pct = None
+	if None not in (used, pre_used, system, pre_system) and system > pre_system:
+		pct = round(max(0.0, (used - pre_used) / (system - pre_system) * cores * 100), 1)
+	mem = st.get("memory_stats") or {}
+	mb = None
+	if mem.get("usage") is not None:
+		detail = mem.get("stats") or {}
+		# cgroup v2 names it inactive_file, v1 total_inactive_file.
+		cache = detail.get("inactive_file", detail.get("total_inactive_file", 0)) or 0
+		mb = round(max(0, mem["usage"] - cache) / 1e6)
+	return pct, mb
+
+
+def stack_loads(rows: list[dict]) -> dict[str, int]:
+	"""Per-stack CPU (sum of its containers, capped at 100) for the HUD's stack bars."""
+	loads: dict[str, float] = {}
+	for r in rows:
+		if r.get("stack") and r.get("cpu") is not None:
+			loads[r["stack"]] = loads.get(r["stack"], 0.0) + r["cpu"]
+	return {k: int(round(min(100.0, v))) for k, v in loads.items()}
+
+
+# Docker stats calls in flight at once. Each takes about a second (Docker waits for a
+# second sample), so a handful in parallel keeps a poll of ~20 containers to a few seconds.
+STATS_CONCURRENCY = 6
 
 
 _EXIT_RE = re.compile(r"Exited \((\d+)\)")
@@ -374,14 +419,71 @@ class PortainerCollector(Collector):
 					containers[e["Id"]] = listed
 					last[name] = [_keep(c) for c in listed]
 			self.app.store.put(LAST_CONTAINERS_KEY, last)
+			names = {e["Id"]: e.get("Name") or str(e["Id"]) for e in endpoints}
+			usage = (
+				await self.container_stats(client, containers, unreachable, names)
+				if self.needs_container_stats()
+				else None
+			)
 		finally:
 			await client.close()
 		data = normalize(
 			endpoints, stacks, containers, cfg.environments, unreachable, cfg.one_shot_containers
 		)
 		data["env_errors"] = errors
+		# Set only while Prometheus isn't supplying container figures (see needs_container_stats).
+		data["container_stats"] = usage
+		data["stack_load"] = stack_loads(usage) if usage else None
 		self.track_streaks(data)
 		return data
+
+	def needs_container_stats(self) -> bool:
+		"""Read container CPU and memory from Portainer only when Prometheus can't: it's
+		switched off, failing, or has no cAdvisor rows. Prometheus stays the first choice."""
+		if not self.app.config.portainer.container_stats:
+			return False
+		if not self.app.config.prometheus.enabled:
+			return True
+		row = self.app.store.source("prometheus") or {}
+		return not (row.get("ok") and (row.get("data") or {}).get("top_containers"))
+
+	async def container_stats(
+		self,
+		client: PortainerClient,
+		containers: dict[int, list[dict]],
+		unreachable: set[int],
+		names: dict[int, str],
+	) -> list[dict]:
+		"""CPU and memory for every running container in the watched environments, busiest
+		first, in the same shape as Prometheus' top_containers (host = environment)."""
+		sem = asyncio.Semaphore(STATS_CONCURRENCY)
+
+		async def one(env_id: int, c: dict) -> dict | None:
+			async with sem:
+				try:
+					st = await client.stats(env_id, c["Id"])
+				except Exception:  # noqa: BLE001 - one container's stats never fail the poll
+					return None
+			cpu, mb = stats_usage(st)
+			if cpu is None:
+				return None
+			return {
+				"name": (c.get("Names") or ["?"])[0].lstrip("/"),
+				"host": names.get(env_id, str(env_id)),
+				"stack": (c.get("Labels") or {}).get("com.docker.compose.project"),
+				"cpu": cpu,
+				"mem_mb": mb,
+			}
+
+		jobs = [
+			one(env_id, c)
+			for env_id, listed in containers.items()
+			if env_id not in unreachable
+			for c in listed
+			if (c.get("State") or "").lower() == "running" and c.get("Id")
+		]
+		rows = [r for r in await asyncio.gather(*jobs) if r]
+		return sorted(rows, key=lambda r: r["cpu"], reverse=True)
 
 	def track_streaks(self, data: dict) -> None:
 		"""Count consecutive bad polls per stack and attach them to the data."""

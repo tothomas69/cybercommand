@@ -140,7 +140,7 @@ The HUD needs HTTPS for the microphone, because browsers allow `getUserMedia` on
 | Card | Address | Credential | Where to get it |
 | --- | --- | --- | --- |
 | Portainer | `https://portainer.example.com`, and the environments to watch | Read token. A write token is needed later, for restarts. | Portainer → (user) → **My account** → **Access tokens**. For the read token, use a user with the **Helpdesk** role on each environment. Do not use the *Read-only user* role: it sees only the resources assigned to it, so most stacks are missing. For the write token, use a user with the **Operator** role. |
-| Prometheus | `http://<prometheus-host>:9090` | None | |
+| Prometheus (optional) | `http://<prometheus-host>:9090` | None | Supplies the HUD arcs, per-container CPU and memory, and per-stack load. While it is off or fails, the arcs come from the Proxmox device and the container figures from Portainer (the **Container CPU and memory** switch on the Portainer card). |
 | Gitea | `https://gitea.example.com`, and your stacks repository | Read token. A write token is needed later, for merges. | Gitea → **Settings** → **Applications**. Read token: **repository: Read**. Write token: **repository: Read and Write**, from an account that can write to the stacks repository only. |
 | Kea | The URL of the Kea 3 dhcp4 HTTP listener, and its user if it has auth | Kea password | Your Kea or Stork setup |
 | Devices (Proxmox) | `https://<proxmox-host>:8006`, and an API token id | Proxmox token secret | Proxmox → **Datacenter** → **Permissions** → **API Tokens**. Give the token the **PVEAuditor** role. |
