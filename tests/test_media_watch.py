@@ -124,6 +124,42 @@ async def test_issue_must_persist_before_it_is_confirmed(app):
 	assert ev.kind == "media_recovered" and app.store.get(MEDIA_ISSUES_KEY) == []
 
 
+INDEXER_BACKOFF = {
+	"type": "warning",
+	"source": "IndexerStatusCheck",
+	"message": "Indexers unavailable due to failures: NZBFinder",
+}
+
+
+async def test_indexer_backoff_must_last_backoff_alert_minutes(app):
+	set_cfg(app, "media", interval_seconds=120, watch_polls=2, backoff_alert_minutes=60)
+	c = MediaCollector(app)
+	q = app.bus.subscribe()
+	bad = {"tv": arr([INDEXER_BACKOFF]), "nzbget": NZB_OK}
+	for _ in range(29):  # 58 minutes: a routine backoff, not worth telling the owner
+		await c.after(bad)
+	assert q.empty() and app.store.get(MEDIA_ISSUES_KEY, []) == []
+	await c.after({"tv": arr(), "nzbget": NZB_OK})  # cleared on its own: streak resets
+	for _ in range(29):
+		await c.after(bad)
+	assert q.empty()
+	await c.after(bad)  # 60 minutes in a row
+	ev = q.get_nowait()
+	assert ev.kind == "media_unhealthy"
+	assert ev.data["issues"][0]["key"] == "tv:health:IndexerStatusCheck"
+
+
+async def test_long_term_indexer_failure_still_alerts_after_watch_polls(app):
+	set_cfg(app, "media", watch_polls=2, backoff_alert_minutes=60)
+	c = MediaCollector(app)
+	q = app.bus.subscribe()
+	long_term = INDEXER_BACKOFF | {"source": "IndexerLongTermStatusCheck"}
+	bad = {"tv": arr([long_term]), "nzbget": NZB_OK}
+	await c.after(bad)
+	await c.after(bad)
+	assert q.get_nowait().kind == "media_unhealthy"
+
+
 async def test_orb_and_overview_show_download_issues(app):
 	c = MediaCollector(app)
 	set_cfg(app, "media", watch_polls=1)

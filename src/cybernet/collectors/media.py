@@ -10,6 +10,7 @@ confirmed: stored under MEDIA_ISSUES_KEY (orb, overview, daily report) and
 published as `media_unhealthy`, which the media watchdog acts on.
 """
 
+import math
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,10 @@ CLIENT_DOWN_STATES = {"downloadClientUnavailable"}
 # Queue states that need a person or an import fix, not a restart.
 QUEUE_WARN_STATES = {"warning", "failed"}
 GRAB_PAGE = 250
+# Health checks for a provider the app is backing off after failed requests. Short
+# backoffs are routine (a rate limit, a slow answer), so these need
+# `backoff_alert_minutes` in a row, not just `watch_polls`.
+BACKOFF_CHECKS = {"IndexerStatusCheck", "ImportListStatusCheck", "NotificationStatusCheck"}
 
 
 def iso_ts(value: Any) -> float | None:
@@ -750,9 +755,15 @@ class MediaCollector(Collector):
 				await nz.close()
 		return out
 
+	def polls_needed(self, key: str) -> int:
+		"""Polls in a row an issue must show before it is confirmed."""
+		cfg = self.app.config.media
+		if key.partition(":health:")[2] in BACKOFF_CHECKS:
+			return max(cfg.watch_polls, math.ceil(cfg.backoff_alert_minutes * 60 / self.interval))
+		return cfg.watch_polls
+
 	async def after(self, data: dict) -> None:
 		"""Confirm issues that persist, clear ones that are gone, and tell the watchdog."""
-		need = self.app.config.media.watch_polls
 		now_issues = media_issues(data, self.app.config.media)
 		confirmed = {i["key"]: i for i in self.app.store.get(MEDIA_ISSUES_KEY, [])}
 		self._streaks = {k: self._streaks.get(k, 0) + 1 for k in now_issues}
@@ -760,7 +771,7 @@ class MediaCollector(Collector):
 		for key, issue in now_issues.items():
 			if key in confirmed:
 				confirmed[key] |= issue  # latest wording and flags; `since` stays
-			elif self._streaks[key] >= need:
+			elif self._streaks[key] >= self.polls_needed(key):
 				confirmed[key] = issue | {"since": time.time()}
 				new.append(confirmed[key])
 		cleared = [confirmed.pop(k) for k in list(confirmed) if k not in now_issues]

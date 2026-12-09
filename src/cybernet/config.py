@@ -365,6 +365,11 @@ class MediaConfig(BaseModel):
 	# Watchdog: an issue must show on this many polls in a row before anything acts,
 	# so one slow answer isn't a restart.
 	watch_polls: int = Field(default=2, ge=1, le=10)
+	# Indexer, import-list and notification status warnings are the apps backing off a
+	# provider after a failed request (5 min, then 15, 30, 1 h...). Most clear on their
+	# own, so they must last this long before the owner hears. Failing for 6 h+ is its own
+	# check (IndexerLongTermStatusCheck) and still alerts after watch_polls.
+	backoff_alert_minutes: int = Field(default=60, ge=5, le=1440)
 	# After each restart, how long NZBGet and the apps get to come back before the next
 	# step (or, after the last one, before the owner is told).
 	fix_wait_seconds: int = Field(default=120, ge=30, le=600)
