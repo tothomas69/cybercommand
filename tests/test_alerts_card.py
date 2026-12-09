@@ -62,3 +62,26 @@ def test_infra_alert_links_its_app_and_unlinked_sources_still_show(app):
 
 def test_snapshot_carries_alerts(app):
 	assert "alerts" in snapshot.build(app)
+
+
+def test_indexer_alert_jumps_to_the_prowlarr_card(app):
+	app.store.put(
+		"media_issues",
+		[
+			{
+				"key": "tv:health:IndexerStatusCheck",
+				"app": "Sonarr",
+				"message": "Sonarr: Indexers unavailable due to failures: NZBFinder (Prowlarr)",
+				"fixable": False,
+			},
+			{
+				"key": "movie:health:RootFolderCheck",
+				"app": "Radarr",
+				"message": "Radarr: Missing root folder",
+				"fixable": False,
+			},
+		],
+	)
+	indexer, root = snapshot.active_alerts(app)
+	assert indexer["goto"] == {"page": "sources", "card": "prowlarr"}
+	assert root["goto"] is None  # fixed in Radarr itself: the Open Radarr button covers it

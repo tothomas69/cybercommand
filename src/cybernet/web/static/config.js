@@ -489,13 +489,18 @@ const PAGES = [
   ['system', 'HUD & System', 'Identity, HUD access, tokens and password'],
 ];
 
+function hashPage() {
+  const [raw, card] = location.hash.slice(1).split('/');
+  return { id: MOVED_PAGES[raw] || raw || 'overview', card: card || '' };
+}
+
 function nav() {
-  const cur = MOVED_PAGES[location.hash.slice(1)] || location.hash.slice(1) || 'overview', pending = (STATE.snap?.requests?.pending || 0) + (STATE.snap?.alerts?.length || 0);
+  const cur = hashPage().id, pending = (STATE.snap?.requests?.pending || 0) + (STATE.snap?.alerts?.length || 0);
   $('#nav').innerHTML = PAGES.map(([id, t]) => `<a href="#${id}" class="${id === cur ? 'on' : ''}">${t}${id === 'requests' && pending ? `<span class="badge">${pending}</span>` : ''}</a>`).join('');
 }
 
 async function route() {
-  const raw = location.hash.slice(1) || 'overview', id = MOVED_PAGES[raw] || raw;
+  const { id, card: focus } = hashPage();
   const page = PAGES.find((p) => p[0] === id) || PAGES[0];
   $('#page-title').textContent = page[1]; $('#page-sub').textContent = page[2];
   nav();
@@ -512,17 +517,37 @@ async function route() {
     ex.onclick = () => setAll(true); co.onclick = () => setAll(false);
     root.prepend(bar);
   }
+  focusCard(focus);
 }
 
 const RENDER = {};
 
 // Live alerts: which app, the whole message, what to do, and a link to the app that fixes
 // it. Links come from the server's config, never from issue text. Overview and Action Needed.
+// A row whose fix is in a console card (goto) is clickable and opens that card.
+const GOTO_OK = /^[a-z_]+$/;
 function alertsCard(alerts) {
-  return h(`<div class="card alerts-card"><h2>Alerts <span class="pill ok">${alerts.length}</span></h2>
-    ${alerts.map((a) => `<div class="alert-row"><div class="alert-text"><span class="pill ok">${esc(a.app)}</span> ${esc(a.message)}
+  const gotoHash = (a) => (a.goto && GOTO_OK.test(a.goto.page) && GOTO_OK.test(a.goto.card) ? `#${a.goto.page}/${a.goto.card}` : '');
+  const card = h(`<div class="card alerts-card"><h2>Alerts <span class="pill ok">${alerts.length}</span></h2>
+    ${alerts.map((a) => { const go = gotoHash(a); return `<div class="alert-row${go ? ' go' : ''}"${go ? ` data-goto="${go}" role="link" tabindex="0" title="Open where to fix it"` : ''}><div class="alert-text"><span class="pill ok">${esc(a.app)}</span> ${esc(a.message)}${go ? ' <span class="go-arrow">→</span>' : ''}
       ${a.todo ? `<div class="muted">${esc(a.todo)}</div>` : ''}</div>
-      ${a.link && isWebUrl(a.link.url) ? `<a class="btn small primary" href="${esc(a.link.url)}" target="_blank" rel="noopener">${esc(a.link.label)} ↗</a>` : ''}</div>`).join('')}</div>`);
+      ${a.link && isWebUrl(a.link.url) ? `<a class="btn small primary" href="${esc(a.link.url)}" target="_blank" rel="noopener">${esc(a.link.label)} ↗</a>` : ''}</div>`; }).join('')}</div>`);
+  card.querySelectorAll('.alert-row[data-goto]').forEach((row) => {
+    const go = () => { if (location.hash === row.dataset.goto) route(); else location.hash = row.dataset.goto; };
+    row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) go(); });
+    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+  return card;
+}
+
+// #page/card: open that card (expanded), scroll to it and flash it.
+function focusCard(key) {
+  const card = key && document.querySelector(`#page .card[data-key="${CSS.escape(key)}"]`);
+  if (!card) return;
+  card.classList.remove('collapsed');
+  try { localStorage.setItem('cnx:' + key, '1'); } catch (_) { /* ignore */ }
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
 }
 
 RENDER.overview = async (root) => {

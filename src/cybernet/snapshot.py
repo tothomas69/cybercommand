@@ -150,6 +150,22 @@ INFRA_APP = {
 	"prometheus": "Prometheus",
 }
 MEDIA_LINK = {"tv": "sonarr", "movie": "radarr", "nzbget": "nzbget", "prowlarr": "prowlarr"}
+# Media health checks whose next step is in a console card: (page, card data-key).
+# Indexer problems are fixed from the Prowlarr card (Test All Indexers); a bad API key
+# is updated on the Sonarr, Radarr & NZBGet card.
+MEDIA_GOTO = {
+	"IndexerStatusCheck": ("sources", "prowlarr"),
+	"IndexerLongTermStatusCheck": ("sources", "prowlarr"),
+	"IndexerRssCheck": ("sources", "prowlarr"),
+	"IndexerSearchCheck": ("sources", "prowlarr"),
+	"ApiKeyValidationCheck": ("sources", "media"),
+}
+
+
+def media_goto(key: str) -> dict | None:
+	"""Where in the console an alert row jumps to, or None if its fix is elsewhere."""
+	target = MEDIA_GOTO.get(key.partition(":health:")[2])
+	return {"page": target[0], "card": target[1]} if target else None
 
 
 def active_alerts(app: App) -> list[dict[str, Any]]:
@@ -158,6 +174,7 @@ def active_alerts(app: App) -> list[dict[str, Any]]:
 	The Status card only had room for a truncated one-liner (12-05: a Radarr warning
 	read as 'downloads: Radarr: Missing root fol...', with no hint where to fix it).
 	Each row names the app, carries the full text and next step, and a link to the app.
+	`goto` names the console card that holds the fix, when there is one: the row jumps there.
 	Links come from config only (integrations.links), never from the issue text."""
 	from .integrations.links import LABELS, url_for
 
@@ -179,6 +196,7 @@ def active_alerts(app: App) -> list[dict[str, Any]]:
 					"todo": i.get("todo")
 					or ("The watchdog is trying a fix." if i.get("fixable") else ""),
 					"link": link(MEDIA_LINK.get(kind)),
+					"goto": media_goto(str(i.get("key", ""))),
 				}
 			)
 	for i in app.store.get("infra_issues", []):
@@ -195,6 +213,7 @@ def active_alerts(app: App) -> list[dict[str, Any]]:
 				"message": i.get("message", ""),
 				"todo": "",
 				"link": link(name),
+				"goto": None,
 			}
 		)
 	return out
