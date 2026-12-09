@@ -1199,6 +1199,30 @@ async def deny(rid: int, s: Services = Depends(admin)) -> dict:
 	return {"ok": True}
 
 
+class AlertAck(BaseModel):
+	id: str = Field(max_length=300)
+
+
+@router.post("/api/alerts/ack")
+async def alert_ack(body: AlertAck, s: Services = Depends(admin)) -> dict:
+	"""Quiet one live alert until it clears (alertacks). Only ids on the Alerts card."""
+	from .. import alertacks
+	from ..snapshot import active_alerts
+
+	row = next((a for a in active_alerts(s.app) if a["id"] == body.id), None)
+	if not row:
+		raise HTTPException(404, "That alert isn't open any more.")
+	alertacks.acknowledge(s.app, body.id, row["message"])
+	return {"ok": True}
+
+
+@router.post("/api/alerts/unack")
+async def alert_unack(body: AlertAck, s: Services = Depends(admin)) -> dict:
+	from .. import alertacks
+
+	return {"ok": alertacks.unacknowledge(s.app, body.id)}
+
+
 @router.get("/api/spend")
 async def spend_view(day: str | None = None, s: Services = Depends(admin)) -> dict:
 	d = day or spend.today(s.app)

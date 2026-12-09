@@ -49,8 +49,13 @@ def ping_request(url: str, alerts: list[str]) -> tuple[str, str, str | None]:
 
 
 def open_alerts(app: App) -> list[str]:
+	"""Alerts that make the ping report a failure. Acknowledged ones don't: the owner knows."""
+	from .alertacks import is_acked
+
 	return [
-		i["message"][:160] for i in app.store.get(INFRA_ISSUES_KEY, []) if i.get("level") == "alert"
+		i["message"][:160]
+		for i in app.store.get(INFRA_ISSUES_KEY, [])
+		if i.get("level") == "alert" and not is_acked(app, "infra", i["key"])
 	]
 
 

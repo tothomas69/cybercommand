@@ -525,17 +525,36 @@ const RENDER = {};
 // Live alerts: which app, the whole message, what to do, and a link to the app that fixes
 // it. Links come from the server's config, never from issue text. Overview and Action Needed.
 // A row whose fix is in a console card (goto) is clickable and opens that card.
+// Acknowledge quiets an alert (card, badge, orb, heartbeat) until it clears; the acked
+// ones are listed apart on Action Needed with Restore. If one clears and comes back, it
+// alerts again (alertacks.py).
 const GOTO_OK = /^[a-z_]+$/;
-function alertsCard(alerts) {
+function alertsCard(alerts, { acked = false } = {}) {
   const gotoHash = (a) => (a.goto && GOTO_OK.test(a.goto.page) && GOTO_OK.test(a.goto.card) ? `#${a.goto.page}/${a.goto.card}` : '');
-  const card = h(`<div class="card alerts-card"><h2>Alerts <span class="pill ok">${alerts.length}</span></h2>
-    ${alerts.map((a) => { const go = gotoHash(a); return `<div class="alert-row${go ? ' go' : ''}"${go ? ` data-goto="${go}" role="link" tabindex="0" title="Open where to fix it"` : ''}><div class="alert-text"><span class="pill ok">${esc(a.app)}</span> ${esc(a.message)}${go ? ' <span class="go-arrow">→</span>' : ''}
-      ${a.todo ? `<div class="muted">${esc(a.todo)}</div>` : ''}</div>
-      ${a.link && isWebUrl(a.link.url) ? `<a class="btn small primary" href="${esc(a.link.url)}" target="_blank" rel="noopener">${esc(a.link.label)} ↗</a>` : ''}</div>`; }).join('')}</div>`);
+  const head = acked
+    ? `<h2>Acknowledged <span class="pill">${alerts.length}</span></h2><p class="muted">Quiet until they clear. If one clears and comes back, it alerts again.</p>`
+    : `<h2>Alerts <span class="pill ok">${alerts.length}</span></h2>`;
+  const card = h(`<div class="card alerts-card${acked ? ' acked' : ''}">${head}
+    ${alerts.map((a, n) => { const go = gotoHash(a); return `<div class="alert-row${go ? ' go' : ''}" data-n="${n}"${go ? ` data-goto="${go}" title="Open where to fix it"` : ''}><div class="alert-text"><span class="pill ok">${esc(a.app)}</span> ${go ? `<a class="go-link" href="${go}">${esc(a.message)} <span class="go-arrow">→</span></a>` : esc(a.message)}
+      ${a.todo && !acked ? `<div class="muted">${esc(a.todo)}</div>` : ''}</div>
+      <div class="alert-btns">${a.link && isWebUrl(a.link.url) ? `<a class="btn small primary" href="${esc(a.link.url)}" target="_blank" rel="noopener">${esc(a.link.label)} ↗</a>` : ''}
+      ${a.id ? (acked ? '<button class="btn small ghost" data-unack title="Put it back on the Alerts card">Restore</button>' : '<button class="btn small ghost" data-ack title="I know about it: stop alerting until it clears">Acknowledge</button>') : ''}</div></div>`; }).join('')}</div>`);
   card.querySelectorAll('.alert-row[data-goto]').forEach((row) => {
     const go = () => { if (location.hash === row.dataset.goto) route(); else location.hash = row.dataset.goto; };
-    row.addEventListener('click', (e) => { if (!e.target.closest('a, button')) go(); });
-    row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    // The message is a real link (keyboard, screen readers); the rest of the row is a
+    // bigger mouse target. Same hash again (already there): route() re-focuses the card.
+    row.addEventListener('click', (e) => {
+      const l = e.target.closest('a, button');
+      if (l && !l.classList.contains('go-link')) return;
+      e.preventDefault(); go();
+    });
+  });
+  card.querySelectorAll('[data-ack], [data-unack]').forEach((b) => {
+    const a = alerts[+b.closest('.alert-row').dataset.n];
+    b.onclick = () => act(b, async () => {
+      await post(b.hasAttribute('data-ack') ? '/api/alerts/ack' : '/api/alerts/unack', { id: a.id });
+      await refresh(); await route();
+    }, b.hasAttribute('data-ack') ? 'Acknowledged: quiet until it clears' : 'Restored');
   });
   return card;
 }
@@ -612,8 +631,9 @@ RENDER.requests = async (root) => {
   const draw = async () => {
     root.innerHTML = '';
     const [reqs, props] = await Promise.all([api('/api/requests?status=pending'), api('/api/proposals')]);
-    const alerts = STATE.snap.alerts || [];
+    const alerts = STATE.snap.alerts || [], acked = STATE.snap.acked_alerts || [];
     if (alerts.length) root.append(alertsCard(alerts));
+    if (acked.length) root.append(alertsCard(acked, { acked: true }));
     if (!reqs.rows.length && !props.rows.length) {
       root.append(h(`<div class="card"><p class="muted">No decisions waiting for you.${alerts.length ? '' : ' Nothing is alerting either.'}</p></div>`));
       return;

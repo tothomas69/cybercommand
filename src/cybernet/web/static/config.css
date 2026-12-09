@@ -156,8 +156,12 @@ td.mono, td .mono { font-size: 12px; }
 .alert-row { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line2); }
 .alert-row:first-of-type { border-top: 0; }
 .alert-row.go { cursor: pointer; margin: 0 -10px; padding: 10px; border-radius: 8px; }
-.alert-row.go:hover, .alert-row.go:focus-visible { background: rgba(255, 255, 255, .04); outline: none; }
+.alert-row.go:hover { background: rgba(255, 255, 255, .04); }
+.alert-row .go-link { color: inherit; }
+.alert-row .go-link:hover { text-decoration: underline; }
 .alert-row .go-arrow { color: var(--accent); }
+.alert-btns { display: flex; gap: 8px; flex-shrink: 0; }
+.alerts-card.acked { border-left-color: var(--line2); opacity: .8; }
 .card.flash { animation: card-flash 1.6s ease-out; }
 @keyframes card-flash { 0%, 40% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
 .alert-text { line-height: 1.45; }

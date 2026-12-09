@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .. import alertacks
 from .base import Collector
 from .devices import read_smart
 from .shares import probe_storages
@@ -720,6 +721,8 @@ class HealthCollector(Collector):
 				new.append(issue)
 		cleared = [i for k, i in before.items() if k not in now_issues]
 		self.app.store.put(INFRA_ISSUES_KEY, list(now_issues.values()))
+		# Cleared, or news again (new failed run, warn -> alert): an owner's ack no longer holds.
+		alertacks.drop(self.app, "infra", [i["key"] for i in cleared + new])
 		if new:
 			self.app.bus.publish("infra_issue", issues=new)
 		if cleared:

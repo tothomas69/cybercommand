@@ -19,8 +19,8 @@ log = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 BAD_STATES = ("DEGRADED", "DOWN")
 QUIET_ACTIONS = ("show_panel", "request_owner", "deny_request")
-# Bookkeeping, not agent work: saving secrets and the console password.
-QUIET_PREFIXES = ("secret_", "console_password", "infra_watch:")
+# Bookkeeping, not agent work: saving secrets and the console password, acking alerts.
+QUIET_PREFIXES = ("secret_", "console_password", "infra_watch:", "alert_")
 MOODS = {
 	"alert": {"status": "ATTENTION REQUIRED", "bpm": 67},
 	"busy": {"status": "AGENTS WORKING", "bpm": 38},
@@ -168,15 +168,19 @@ def media_goto(key: str) -> dict | None:
 	return {"page": target[0], "card": target[1]} if target else None
 
 
-def active_alerts(app: App) -> list[dict[str, Any]]:
+def active_alerts(app: App, acked: bool = False) -> list[dict[str, Any]]:
 	"""Every alert that turns the orb amber, one row each, for the console's Alerts card.
+	acked=True: the ones the owner acknowledged instead (alertacks), listed apart and quiet.
 
 	The Status card only had room for a truncated one-liner (12-05: a Radarr warning
 	read as 'downloads: Radarr: Missing root fol...', with no hint where to fix it).
 	Each row names the app, carries the full text and next step, and a link to the app.
 	`goto` names the console card that holds the fix, when there is one: the row jumps there.
 	Links come from config only (integrations.links), never from the issue text."""
+	from .alertacks import acks, alert_id
 	from .integrations.links import LABELS, url_for
+
+	quiet = acks(app)
 
 	def link(name: str | None) -> dict | None:
 		url = url_for(app, name) if name else ""
@@ -188,8 +192,12 @@ def active_alerts(app: App) -> list[dict[str, Any]]:
 			if not i.get("alert", True):
 				continue
 			kind = str(i.get("key", "")).split(":", 1)[0]
+			aid = alert_id("media", str(i.get("key", "")))
+			if (aid in quiet) != acked:
+				continue
 			out.append(
 				{
+					"id": aid,
 					"key": i.get("key"),
 					"app": i.get("app") or kind,
 					"message": i.get("message", ""),
@@ -203,11 +211,15 @@ def active_alerts(app: App) -> list[dict[str, Any]]:
 		if i.get("level") != "alert":
 			continue
 		source, key = i.get("source", ""), str(i.get("key", ""))
+		aid = alert_id("infra", key)
+		if (aid in quiet) != acked:
+			continue
 		name = INFRA_LINK.get(source)
 		if source == "media":  # arr-disk:tv:... / arr-disk:movie:...
 			name = MEDIA_LINK.get(key.split(":")[1] if key.count(":") >= 2 else "")
 		out.append(
 			{
+				"id": aid,
 				"key": key,
 				"app": INFRA_APP.get(source, source),
 				"message": i.get("message", ""),
@@ -253,12 +265,24 @@ def compute_mood(
 	# Only while the media source is reading: a failing source leaves its last issues in
 	# the store, and repeating them as current had the orb quote Radarr for hours after it
 	# went down (the source failure is its own issue).
+	# Alerts the owner acknowledged stay quiet until they clear (alertacks).
+	from .alertacks import is_acked
+
 	if media_fresh(app):
-		alerting = [i for i in app.store.get("media_issues", []) if i.get("alert", True)]
+		alerting = [
+			i
+			for i in app.store.get("media_issues", [])
+			if i.get("alert", True) and not is_acked(app, "media", i["key"])
+		]
 		for issue in alerting[:3]:
 			reasons.append("downloads: " + issue["message"][:120])
 	# Failed backups and nearly full pools (warn-level ones wait for the brief).
-	for issue in [i for i in app.store.get("infra_issues", []) if i["level"] == "alert"][:3]:
+	infra_alerts = [
+		i
+		for i in app.store.get("infra_issues", [])
+		if i["level"] == "alert" and not is_acked(app, "infra", i["key"])
+	]
+	for issue in infra_alerts[:3]:
 		reasons.append(f"{issue['source']}: " + issue["message"][:120])
 	if reasons:
 		return "alert", reasons
@@ -348,6 +372,7 @@ def build(app: App) -> dict[str, Any]:
 		"mood": mood,
 		"mood_reasons": reasons,
 		"alerts": active_alerts(app),
+		"acked_alerts": active_alerts(app, acked=True),
 		"status": status,
 		"bpm": MOODS[mood]["bpm"],
 		"metrics": _metrics(prom.get("metrics") if prom_ok else None, src)

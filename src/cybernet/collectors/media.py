@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from .. import alertacks
 from .base import Collector
 
 KINDS = ("tv", "movie")
@@ -776,6 +777,7 @@ class MediaCollector(Collector):
 				new.append(confirmed[key])
 		cleared = [confirmed.pop(k) for k in list(confirmed) if k not in now_issues]
 		self.app.store.put(MEDIA_ISSUES_KEY, list(confirmed.values()))
+		alertacks.drop(self.app, "media", [i["key"] for i in cleared])
 		if new:
 			self.app.bus.publish("media_unhealthy", issues=new)
 		if cleared:
